@@ -309,12 +309,58 @@ const DAY = 864e5;
 
 /* ============ storage ============ */
 const STORE = 'cca-geo-v1';
+let CURRENT_USER = null;
+// Try to load current user from localStorage on startup
+try {
+  const savedUser = localStorage.getItem('current-user');
+  if (savedUser) {
+    CURRENT_USER = savedUser;
+  }
+} catch (e) {}
 let S = load();
 function load() {
-  try { const s = JSON.parse(localStorage.getItem(STORE)); if (s && s.unlocked) { s.p = s.p || {}; return s; } } catch (e) { }
+  try { 
+    // If no user selected, use default storage key
+    if (!CURRENT_USER) {
+      const s = JSON.parse(localStorage.getItem(STORE)); 
+      if (s && s.unlocked) { 
+        s.p = s.p || {}; 
+        return s; 
+      }
+      return { unlocked: [...DEFAULT_UNLOCK], p: {}, days: [] };
+    }
+    
+    // Try to load from localStorage with user-specific key
+    const userKey = `${STORE}-${CURRENT_USER}`;
+    const s = JSON.parse(localStorage.getItem(userKey)); 
+    if (s && s.unlocked) { 
+      s.p = s.p || {}; 
+      return s; 
+    }
+    // If no user-specific data, try to load default and migrate it
+    const defaultS = JSON.parse(localStorage.getItem(STORE));
+    if (defaultS && defaultS.unlocked) {
+      defaultS.p = defaultS.p || {};
+      // Migrate existing data to new user
+      localStorage.setItem(userKey, JSON.stringify(defaultS));
+      localStorage.removeItem(STORE); // Remove old global storage
+      return defaultS;
+    }
+  } catch (e) { }
   return { unlocked: [...DEFAULT_UNLOCK], p: {}, days: [] };
 }
-function save() { try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { } }
+function save() { 
+  try { 
+    const userKey = CURRENT_USER ? `${STORE}-${CURRENT_USER}` : STORE;
+    localStorage.setItem(userKey, JSON.stringify(S)); 
+    // Save current user to localStorage for persistence
+    if (CURRENT_USER) {
+      localStorage.setItem('current-user', CURRENT_USER);
+    } else {
+      localStorage.removeItem('current-user');
+    }
+  } catch (e) { } 
+}
 function rec(skill, id, grade) {
   const k = skill + '|' + id; const r = S.p[k] || { b: 0, due: 0, r: 0, w: 0 };
   if (grade === 'right') { r.b = Math.min(5, r.b + 1); r.r++; }
@@ -635,7 +681,7 @@ function home() {
   const st = streak();
   let h = `<div class="wrap"><div class="top"><div><h1>Drawing the World</h1><div class="sub">Challenge A Geography · outlines, names &amp; capitals</div></div><div class="spacer"></div>
     ${st ? `<span class="chip">🔥 ${st} day${st > 1 ? 's' : ''} in a row</span>` : ''}
-    <button class="btn" id="addR">＋ Add new region</button><button class="btn ghost" id="sett">⚙ Settings</button></div>
+    <button class="btn" id="user-picker">👤 User: ${CURRENT_USER || 'None'}</button><button class="btn" id="addR">＋ Add new region</button><button class="btn ghost" id="sett">⚙ Settings</button></div>
   <div class="hero"><div class="card review"><h2>Today's Review</h2>
     <p>${seen ? (due ? `<b>${due}</b> card${due > 1 ? 's are' : ' is'} ready for review. Places you miss come back sooner; places you know come back less often.` : `You're all caught up! Practice anything below, or review your weakest places.`) : `Start with any region below. Once you've practiced, your daily review shows up here.`}</p>
     <button class="btn primary big" id="rev" ${seen ? '' : 'disabled'}>${due ? 'Start review' : 'Review weakest places'}</button>
@@ -657,6 +703,7 @@ function home() {
   $('#rev').onclick = () => review();
   $('#addR').onclick = addRegionModal;
   $('#sett').onclick = settingsModal;
+  $('#user-picker').onclick = userPickerModal;
 }
 function tile(t, m, mast, attr, cls = '') {
   return `<button class="tile ${cls}" ${attr}><span class="t">${esc(t)}</span><span class="m">${esc(m)}</span><div class="bar"><i style="width:${Math.round(mast * 100)}%"></i></div><span class="m">${Math.round(mast * 100)}% mastered</span></button>`;
@@ -699,6 +746,78 @@ function settingsModal() {
   $('#exp', m).onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S)], { type: 'application/json' })); a.download = 'geography-progress-' + new Date().toISOString().slice(0, 10) + '.json'; a.click(); };
   $('#imp', m).onchange = e => { const f = e.target.files[0]; if (!f) return; f.text().then(t => { try { const x = JSON.parse(t); if (x.unlocked) { S = x; save(); m.remove(); home(); } } catch (err) { alert('That file could not be read.'); } }); };
   $('#rst', m).onclick = e => { const b = e.target; if (b.dataset.sure) { S.p = {}; S.days = []; save(); m.remove(); home(); } else { b.dataset.sure = 1; b.textContent = 'Click again to erase everything'; b.style.color = 'var(--bad)'; } };
+}
+
+/* ============ user picker ============ */
+function userPickerModal() {
+  // Get all stored users
+  const storedUsers = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key.startsWith(STORE + '-')) {
+      const user = key.substring((STORE + '-').length);
+      storedUsers.push(user);
+    }
+  }
+  
+  let h = `<h2>Switch User</h2><p style="color:var(--muted);margin:0">Select a user or create a new one.</p><div class="ulist">`;
+  
+  if (storedUsers.length > 0) {
+    for (const user of storedUsers) {
+      h += `<div class="u"><span class="n">${esc(user)}</span><button class="btn small" data-switch="${user}">Switch</button></div>`;
+    }
+  } else {
+    h += '<p>No users found. Create your first user below.</p>';
+  }
+  
+  h += `</div><h4 style="margin:16px 0 4px;font-family:var(--serif)">Create new user</h4>
+  <div class="ans"><input type="text" id="new-user-name" placeholder="Enter a username"></div>
+  <div class="row" style="justify-content:flex-end">
+    <button class="btn" id="create-user">Create User</button>
+    <button class="btn" data-close>Close</button>
+  </div>`;
+  
+  const m = modal(h);
+  m.querySelector('[data-close]').onclick = () => { m.remove(); home(); };
+  
+  // Handle switching to existing user
+  m.querySelectorAll('[data-switch]').forEach(b => b.onclick = () => {
+    const user = b.dataset.switch;
+    CURRENT_USER = user;
+    S = load();
+    m.remove();
+    home();
+  });
+  
+  // Handle creating new user
+  $('#create-user', m).onclick = () => {
+    const input = $('#new-user-name', m);
+    const username = input.value.trim();
+    
+    if (!username) {
+      alert('Please enter a username');
+      return;
+    }
+    
+    // Check if user already exists
+    if (storedUsers.includes(username)) {
+      alert('User already exists');
+      return;
+    }
+    
+    // Set the new user
+    CURRENT_USER = username;
+    S = load();
+    m.remove();
+    home();
+  };
+  
+  // Allow Enter key to create user
+  $('#new-user-name', m).onkeydown = (e) => {
+    if (e.key === 'Enter') {
+      $('#create-user', m).click();
+    }
+  };
 }
 
 /* ============ REGION (study) ============ */
