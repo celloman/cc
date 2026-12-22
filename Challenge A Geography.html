@@ -619,6 +619,7 @@ function MapView(host, viewId, activeIds, opts = {}) {
 
 /* ============ HOME ============ */
 function home() {
+  setRoute('#/');
   window.scrollTo(0, 0);
   const uu = unlockedUnits();
   const now = Date.now();
@@ -771,9 +772,28 @@ function region(sc) {
   $('#bk').onclick = home;
   if ($('#seeCont')) $('#seeCont').onclick = () => region({ t: 'cont', id: UNIT[sc.id].continent });
   const map = MapView($('#m'), vid, mi.map(i => i.id), { scope: sc, features: hasF ? feats : [] });
-  let names = sc.t !== 'world', caps = false, featsOn = false, featLabels = true;
-  const activeCats = new Set();
-  if (!names) app().querySelector('.tog[data-t="names"]').classList.remove('on');
+  const path = scopePath(sc), v = VIEW[path] || {};
+  const defNames = sc.t !== 'world';
+  let names = v.names ? v.names === '1' : defNames, caps = v.capitals === '1', featsOn = hasF && v.features !== undefined, featLabels = v.labels !== '0';
+  const activeCats = new Set((v.features || '').split(',').map(catFromUrl).filter(c => feats.some(f => f.cat === c)));
+  app().querySelector('.tog[data-t="names"]').classList.toggle('on', names);
+  app().querySelector('.tog[data-t="caps"]').classList.toggle('on', caps);
+  if (featsOn) app().querySelector('.tog[data-t="feats"]').classList.add('on');
+  let ptab = 'states', ltab = 'states';
+  const saveView = () => {
+    const o = {};
+    if (names !== defNames) o.names = names ? '1' : '0';
+    if (caps) o.capitals = '1';
+    if (featsOn) o.features = [...activeCats].map(catToUrl).join(',') || 'none';
+    if (!featLabels) o.labels = '0';
+    if (ptab === 'feats') o.tab = 'features';
+    if (ltab === 'feats') o.list = 'features';
+    const set = $('#fscope') && $('#fscope').value;
+    if (set && set !== 'all') o.set = set.replace('cat:regions', 'cat:territories');
+    VIEW[path] = o; keepView();
+    setRoute(path + toQuery(o), true);
+  };
+  setRoute(path + toQuery(v));
   const syncFeatUI = () => {
     if (!hasF) return;
     $('#fbar').style.display = featsOn ? 'flex' : 'none';
@@ -791,7 +811,6 @@ function region(sc) {
     map.caps(caps ? mi.concat(items.filter(i => i.nation)).map(i => i.id) : [], names);
     if (hasF) { map.setFeatures(featsOn ? activeCats : [], featsOn && featLabels); syncFeatUI(); }
   };
-  draw();
   app().querySelectorAll('.toolbar .tog').forEach(b => b.onclick = () => {
     b.classList.toggle('on');
     if (b.dataset.t === 'names') names = b.classList.contains('on');
@@ -801,7 +820,7 @@ function region(sc) {
       if (featsOn && !activeCats.size) FEAT_CATS.forEach(c => { if (feats.some(f => f.cat === c.id)) activeCats.add(c.id); });
       if (!featsOn) map.clearFeatCls('sel');
     }
-    draw();
+    draw(); saveView();
   });
   if (hasF) {
     app().querySelectorAll('[data-fc]').forEach(b => b.onclick = () => {
@@ -813,19 +832,21 @@ function region(sc) {
       } else {
         if (activeCats.has(k)) activeCats.delete(k); else activeCats.add(k);
       }
-      draw();
+      draw(); saveView();
     });
-    app().querySelector('[data-flbl]').onclick = () => { featLabels = !featLabels; draw(); };
+    app().querySelector('[data-flbl]').onclick = () => { featLabels = !featLabels; draw(); saveView(); };
     // Sidebar tabs
     app().querySelectorAll('#ptabs button').forEach(b => b.onclick = () => {
       app().querySelectorAll('#ptabs button').forEach(x => x.classList.toggle('on', x === b));
       $('#pm-states').style.display = b.dataset.pt === 'states' ? 'grid' : 'none';
       $('#pm-feats').style.display = b.dataset.pt === 'feats' ? 'block' : 'none';
+      ptab = b.dataset.pt; saveView();
     });
     app().querySelectorAll('#ltabs button').forEach(b => b.onclick = () => {
       app().querySelectorAll('#ltabs button').forEach(x => x.classList.toggle('on', x === b));
       $('#lt-states').style.display = b.dataset.lt === 'states' ? 'table' : 'none';
       $('#lt-feats').style.display = b.dataset.lt === 'feats' ? 'table' : 'none';
+      ltab = b.dataset.lt; saveView();
     });
   }
   const clearSel = () => { map.clearCls('sel'); map.clearFeatCls('sel'); app().querySelectorAll('tr.sel').forEach(r => r.classList.remove('sel')); };
@@ -839,7 +860,7 @@ function region(sc) {
     if (!featsOn || !activeCats.has(f.cat)) {
       featsOn = true; activeCats.add(f.cat);
       const ftog = app().querySelector('.tog[data-t="feats"]'); if (ftog) ftog.classList.add('on');
-      draw();
+      draw(); saveView();
     }
     clearSel(); map.featCls(fid, 'sel'); map.focusFeat(fid);
     const row = app().querySelector(`tr[data-frow="${CSS.escape(fid)}"]`); if (row) row.classList.add('sel');
@@ -853,6 +874,13 @@ function region(sc) {
   app().querySelectorAll('[data-fq]').forEach(b => b.onclick = () => featQuizSetup(b.dataset.fq, sc, $('#fscope').value));
   $('#pBlank').onclick = () => printMap(sc, false, featsOn ? activeCats : null);
   $('#pKey').onclick = () => printMap(sc, true, featsOn ? activeCats : null);
+  draw();
+  if (hasF) {
+    if (v.set) { const want = v.set.replace('cat:territories', 'cat:regions'); if ([...$('#fscope').options].some(o => o.value === want)) $('#fscope').value = want; }
+    if (v.tab === 'features') app().querySelector('#ptabs [data-pt="feats"]').click();
+    if (v.list === 'features') app().querySelector('#ltabs [data-lt="feats"]').click();
+    $('#fscope').onchange = saveView;
+  }
 }
 function featLegend(cats) {
   const bits = [];
@@ -948,20 +976,24 @@ function AnswerBox(panel, { placeholder = 'Type your answer…', check, answer, 
   panel.querySelector('[data-idk]').onclick = () => { if (phase !== 'ask') return; grade = 'wrong'; needRetype('bad', `The answer is<div class="word">${esc(answer)}</div>`); };
   panel.querySelector('[data-h]').onclick = () => { if (phase !== 'ask') return; hints++; const a = answer; const n = Math.min(a.length - 1, hints * 2 - 1); hn.textContent = (hint ? hint + ' · ' : '') + 'Starts with: ' + a.slice(0, n) + '…' + (hints === 1 ? ` (${a.replace(/[^ ]/g, '').length + 1} word${a.includes(' ') ? 's' : ''}, ${a.replace(/ /g, '').length} letters)` : ''); };
   // Enter after done
-  const key = e => { if (phase === 'done' && e.key === 'Enter' && document.activeElement !== inp) { e.preventDefault(); submit(); } };
+  const key = e => { if (!panel.isConnected) return document.removeEventListener('keydown', key); if (phase === 'done' && e.key === 'Enter' && document.activeElement !== inp) { e.preventDefault(); submit(); } };
   document.addEventListener('keydown', key);
   return { destroy: () => document.removeEventListener('keydown', key) };
 }
 
 /* ============ quiz framework ============ */
 const MODE_NAMES = { mixed: 'Mixed Practice', shape: 'Shape → Name', locate: 'Find It', label: 'Label the Map', capital: 'Capitals', puzzle: 'Map Puzzle', neighbors: 'Neighbors', fmixed: 'Mixed Features', fmc: 'Features · Multiple Choice', flocate: 'Features · Find It', flabel: 'Features · Label the Map', review: "Today's Review" };
-function quizSetup(mode, sc) {
+function quizPool(mode, sc) {
   let pool;
   const mi = mapItems(sc), all = scopeItems(sc);
   if (mode === 'shape' || mode === 'mixed') pool = all;
   else if (mode === 'capital') pool = all.filter(i => i.cap.length);
   else if (mode === 'neighbors') { const set = new Set(mi.map(i => i.id)); pool = mi.filter(i => (GEO.neighbors[i.id] || []).some(n => unlockedIds().has(n))); }
   else pool = mi;
+  return pool;
+}
+function quizSetup(mode, sc) {
+  const pool = quizPool(mode, sc);
   if (mode === 'label' || mode === 'puzzle') return mode === 'label' ? labelQuiz(sc, pool) : puzzleQuiz(sc, pool);
   if (!pool.length) { const m = modal(`<h2>${MODE_NAMES[mode]}</h2><p>There isn't anything to practice this way in ${esc(scopeName(sc))} yet${mode === 'neighbors' ? ' (these places only border water or regions not added yet)' : ''}.</p><div class="row" style="justify-content:flex-end"><button class="btn" data-close>OK</button></div>`); m.querySelector('[data-close]').onclick = () => m.remove(); return; }
   if (pool.length <= 20 || mode === 'mixed') return runQuiz(mode, sc, pool);
@@ -972,6 +1004,7 @@ function quizSetup(mode, sc) {
   m.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { m.remove(); runQuiz(mode, sc, pool, +b.dataset.n); });
 }
 function runQuiz(mode, sc, pool, n) {
+  setRoute(scopePath(sc) + '/quiz/' + mode + toQuery({ n }));
   n = n || pool.length;
   let cards;
   if (mode === 'mixed') {
@@ -990,6 +1023,7 @@ function runQuiz(mode, sc, pool, n) {
   quizLoop(MODE_NAMES[mode], cards, sc, () => region(sc));
 }
 function review() {
+  setRoute('#/review');
   const now = Date.now(); const cards = [];
   for (const it of scopeItems({ t: 'world' })) for (const s of ['shape', 'locate', 'capital']) {
     if (!skillsFor(it).includes(s)) continue; const r = S.p[s + '|' + it.id]; if (r && r.due <= now) cards.push({ skill: s, it, b: r.b });
@@ -1143,15 +1177,16 @@ RUNNERS.neighbors = (stage, panel, c, sc, done, proceed) => {
 };
 
 /* ============ LABEL THE MAP ============ */
-function labelQuiz(sc, pool) {
+function labelQuiz(sc, pool, preset) {
   window.scrollTo(0, 0);
-  const m0 = modal(`<h2>Label the Map</h2><p style="color:var(--muted)">A place lights up on a blank map. Type its name and the label goes right on the map, like labeling a worksheet. You can click any unlabeled place to label it instead.</p>
+  const m0 = preset ? null : modal(`<h2>Label the Map</h2><p style="color:var(--muted)">A place lights up on a blank map. Type its name and the label goes right on the map, like labeling a worksheet. You can click any unlabeled place to label it instead.</p>
     <label class="opt"><input type="checkbox" id="wc"> Also label each capital</label>
     ${pool.length > 25 ? `<label class="opt"><input type="checkbox" id="half" checked> Just the 20 I know least (out of ${pool.length})</label>` : ''}
     <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-close>Cancel</button><button class="btn primary" id="go">Start</button></div>`);
-  m0.querySelector('[data-close]').onclick = () => m0.remove();
-  $('#go', m0).onclick = () => {
-    const withCaps = $('#wc', m0).checked; const half = $('#half', m0) && $('#half', m0).checked; m0.remove();
+  if (m0) m0.querySelector('[data-close]').onclick = () => m0.remove();
+  const start = (withCaps, half) => {
+    half = half && pool.length > 25;
+    setRoute(scopePath(sc) + '/quiz/label' + toQuery({ capitals: withCaps ? '1' : '', least: half ? '1' : '' }));
     let todo = half ? pick(pool, 'label', 20) : shuffle(pool);
     const target = new Set(todo.map(i => i.id));
     app().innerHTML = `<div class="wrap"><div class="top"><button class="back" id="bk">← Stop</button><h1 style="font-size:22px">Label the Map · ${esc(sc.t === 'unit' ? UNIT[sc.id].name : sc.id || 'World')}</h1><div class="spacer"></div></div>
@@ -1197,10 +1232,13 @@ function labelQuiz(sc, pool) {
     }
     ask(todo[0]);
   };
+  if (preset) start(preset.caps, preset.half);
+  else $('#go', m0).onclick = () => { const c = $('#wc', m0).checked, half = !!($('#half', m0) && $('#half', m0).checked); m0.remove(); start(c, half); };
 }
 
 /* ============ PUZZLE ============ */
 function puzzleQuiz(sc, pool) {
+  setRoute(scopePath(sc) + '/quiz/puzzle');
   window.scrollTo(0, 0);
   const V = GEO.views[scopeView(sc)];
   const tooBig = id => { const b = bboxOf(V.items[id].d); return b.w > W * 0.62 || b.h > H * 0.62; };
@@ -1216,6 +1254,7 @@ function puzzleQuiz(sc, pool) {
   let k = 0, placed = 0, firstTry = 0, tries = 0;
   m.blockPan = e => !!e.target.closest('.piece');
   function next() {
+    if (!m.svg.isConnected) return;
     const p = $('#panel');
     if (k >= pieces.length) {
       p.innerHTML = `<div class="score">${firstTry} / ${pieces.length}</div><p style="color:var(--muted)">placed on the first try. ${tinyOnes.length ? `These were placed for you because they are too tiny or too big to drag: ${tinyOnes.map(t => esc(t.n)).join(', ')}.` : ''}</p><div class="row"><button class="btn primary" id="again">Play again</button><button class="btn" id="out">Done</button></div>`;
@@ -1276,15 +1315,17 @@ function featQuizSetup(mode, sc, scopeVal) {
   const pool = featPoolFor(sc, scopeVal);
   if (!pool.length) return;
   const label = featScopeLabel(scopeVal);
-  if (mode === 'flabel') return featLabelQuiz(sc, pool, label);
-  if (pool.length <= 20 || mode === 'fmixed') return runFeatQuiz(mode, sc, pool, label);
+  if (mode === 'flabel') return featLabelQuiz(sc, pool, label, scopeVal);
+  if (pool.length <= 20 || mode === 'fmixed') return runFeatQuiz(mode, sc, pool, label, undefined, scopeVal);
   const m = modal(`<h2>${MODE_NAMES[mode]}</h2><p style="color:var(--muted)">${esc(label)} has ${pool.length} features.</p>
    <div class="row"><button class="btn primary" data-n="15">15 questions · weakest first</button><button class="btn" data-n="30">30 questions</button><button class="btn" data-n="${pool.length}">All ${pool.length}</button></div>
    <div class="row" style="justify-content:flex-end"><button class="btn ghost" data-close>Cancel</button></div>`);
   m.querySelector('[data-close]').onclick = () => m.remove();
-  m.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { m.remove(); runFeatQuiz(mode, sc, pool, label, +b.dataset.n); });
+  m.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { m.remove(); runFeatQuiz(mode, sc, pool, label, +b.dataset.n, scopeVal); });
 }
-function runFeatQuiz(mode, sc, pool, label, n) {
+const featQuery = (set, n) => toQuery({ set: set && set !== 'all' ? set.replace('cat:regions', 'cat:territories') : '', n });
+function runFeatQuiz(mode, sc, pool, label, n, set) {
+  setRoute(scopePath(sc) + '/quiz/' + mode + featQuery(set, n));
   n = n || pool.length;
   let cards;
   if (mode === 'fmixed') {
@@ -1343,6 +1384,7 @@ RUNNERS.fmc = (stage, panel, c, sc, done, proceed) => {
   };
   btns.forEach((b, i) => b.onclick = () => choose(i));
   const key = e => {
+    if (!stage.isConnected) return document.removeEventListener('keydown', key);
     if (!answered && e.key >= '1' && e.key <= '4') { e.preventDefault(); choose(+e.key - 1); }
     else if (answered && e.key === 'Enter') { e.preventDefault(); document.removeEventListener('keydown', key); proceed(); }
   };
@@ -1394,7 +1436,8 @@ RUNNERS.flabel = (stage, panel, c, sc, done, proceed) => {
     }
   });
 };
-function featLabelQuiz(sc, pool, label) {
+function featLabelQuiz(sc, pool, label, set) {
+  setRoute(scopePath(sc) + '/quiz/flabel' + featQuery(set));
   window.scrollTo(0, 0);
   const todo = shuffle(pool);
   const target = new Set(todo.map(f => f.id));
@@ -1434,11 +1477,65 @@ function featLabelQuiz(sc, pool, label) {
     $('#panel').innerHTML = `<div class="score">${right} / ${n}</div><p style="color:var(--muted)">features labeled correctly the first time.</p>
       ${missed.length ? `<div class="missed"><b>To work on:</b>${missed.map(x => `<div>${esc(x)}</div>`).join('')}</div>` : '<p>Every feature right. Beautiful map!</p>'}
       <div class="row"><button class="btn primary" id="again">Label again</button><button class="btn" id="out">Done</button></div>`;
-    $('#again').onclick = () => featLabelQuiz(sc, pool, label); $('#out').onclick = () => region(sc);
+    $('#again').onclick = () => featLabelQuiz(sc, pool, label, set); $('#out').onclick = () => region(sc);
   }
   ask(todo[0]);
 }
 
+/* ============ routing (hash links) ============ */
+// #/  #/review  #/world  #/unit/<id>  #/continent/<name>   ...plus /quiz/<mode>
+// Map filters and quiz options live after "?". Quizzes restart from the beginning on refresh.
+let VIEW = {};   // last filters used on each map page, so "Stop" and "Done" return to them (also after a refresh)
+try { VIEW = JSON.parse(sessionStorage.getItem('cca-geo-view')) || {}; } catch (e) {}
+const keepView = () => { try { sessionStorage.setItem('cca-geo-view', JSON.stringify(VIEW)); } catch (e) {} };
+let routeNow = null;
+const slug = s => String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-');
+const scopePath = sc => sc.t === 'unit' ? '#/unit/' + encodeURIComponent(sc.id) : sc.t === 'cont' ? '#/continent/' + slug(sc.id) : '#/world';
+const toQuery = o => { const q = Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => k + '=' + encodeURIComponent(v).replace(/%2C/g, ',').replace(/%3A/g, ':')).join('&'); return q ? '?' + q : ''; };
+const catToUrl = c => c === 'regions' ? 'territories' : c;
+const catFromUrl = c => c === 'territories' ? 'regions' : c;
+function setRoute(hash, replace = false) {
+  if (hash === routeNow) return;
+  const from = routeNow; routeNow = hash;
+  try {
+    if (replace || from === null) history.replaceState(history.state, '', hash);
+    else if (history.state && history.state.from === hash) history.back();   // going back up: don't stack history
+    else history.pushState({ from }, '', hash);
+  } catch (e) { /* some embedded previews block history changes; the app still works */ }
+}
+function renderRoute() {
+  document.querySelectorAll('.modal').forEach(m => m.remove());
+  const hash = location.hash || '#/';
+  routeNow = hash;
+  const [path, query = ''] = hash.slice(1).split('?');
+  const q = Object.fromEntries(new URLSearchParams(query));
+  const p = path.split('/').filter(Boolean).map(s => { try { return decodeURIComponent(s); } catch (e) { return s; } });
+  const toHome = () => { routeNow = null; home(); };
+  if (p[0] === 'review') return review();
+  let sc = null, rest = [];
+  if (p[0] === 'world') { sc = { t: 'world' }; rest = p.slice(1); }
+  else if (p[0] === 'unit' && UNIT[p[1]]) { sc = { t: 'unit', id: p[1] }; rest = p.slice(2); }
+  else if (p[0] === 'continent') { const c = CONT_ORDER.find(x => slug(x) === p[1]); if (c && scopeUnits({ t: 'cont', id: c }).length) { sc = { t: 'cont', id: c }; rest = p.slice(2); } }
+  if (!sc) return toHome();
+  if (rest[0] !== 'quiz') { VIEW[scopePath(sc)] = q; keepView(); return region(sc); }
+  const mode = rest[1];
+  if (!MODE_NAMES[mode]) return region(sc);
+  const n = +q.n || undefined;
+  if (['fmixed', 'fmc', 'flocate', 'flabel'].includes(mode)) {
+    if (sc.t !== 'unit') return region(sc);
+    const set = (q.set || 'all').replace('cat:territories', 'cat:regions');
+    const pool = featPoolFor(sc, set); if (!pool.length) return region(sc);
+    return mode === 'flabel' ? featLabelQuiz(sc, pool, featScopeLabel(set), set) : runFeatQuiz(mode, sc, pool, featScopeLabel(set), n, set);
+  }
+  if (mode === 'label') return labelQuiz(sc, quizPool(mode, sc), { caps: q.capitals === '1', half: q.least === '1' });
+  if (mode === 'puzzle') return sc.t === 'world' ? region(sc) : puzzleQuiz(sc, quizPool(mode, sc));
+  const pool = quizPool(mode, sc);
+  return pool.length ? runQuiz(mode, sc, pool, n) : region(sc);
+}
+const onUrlChange = () => { if ((location.hash || '#/') !== routeNow) renderRoute(); };
+window.addEventListener('popstate', onUrlChange);
+window.addEventListener('hashchange', onUrlChange);
+
 /* ============ start ============ */
-home();
+renderRoute();
 </script></body></html>
