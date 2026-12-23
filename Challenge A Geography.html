@@ -183,6 +183,7 @@ svg.map .ft-region.no{fill:#f0958a !important;fill-opacity:.82;stroke:#a52d22;st
 svg.map .ft-region.warn{fill:#f6d58b !important;fill-opacity:.82;stroke:#8a6200;stroke-width:1.6;stroke-dasharray:none}
 svg.map .ft-region.done{fill:#c8e6c4 !important;fill-opacity:.78;stroke:#3c8d5a;stroke-width:1.2;stroke-dasharray:none}
 svg.map .ft-desert{fill:#d88246;fill-opacity:.54;stroke:#a65724;stroke-width:.9}
+svg.map .base-lake{fill:#dddcd8;stroke:#aaa8a1;stroke-width:.8;vector-effect:non-scaling-stroke}
 svg.map .ft-water{fill:#7db4d8;stroke:#3c7399;stroke-width:.9}
 svg.map .ft-swamp{fill:#2b528c;fill-opacity:.85;stroke:#1b3660;stroke-width:.9}
 svg.map .ft-forest{fill:#4d8a55;fill-opacity:.64;stroke:#2d5a34;stroke-width:.9}
@@ -490,6 +491,8 @@ function MapView(host, viewId, activeIds, opts = {}) {
   }
   if (V.insets) for (const [x, y, w, h] of V.insets) s += `<rect class="inset" x="${x}" y="${y}" width="${w}" height="${h}" rx="6"/>`;
   for (const id of live) s += `<path class="it c${col[id] || 0}" data-id="${esc(id)}" d="${V.items[id].d}"/>`;
+  // Great Lakes are part of the US base map (gray), so state shapes read correctly with the water layer off
+  if (viewId === 'usa') for (const f of unitFeatures('usa')) if (/:lake-(superior|michigan|huron|erie|ontario)$/.test(f.id)) s += `<path class="base-lake" d="${f.d}"/>`;
   s += '<g class="mks">';
   for (const id of live) { const x = V.items[id]; if (x.t && !opts.noMarkers) s += `<circle class="mk" data-id="${esc(id)}" cx="${x.l[0]}" cy="${x.l[1]}"/>`; }
   s += '</g>';
