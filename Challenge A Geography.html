@@ -453,24 +453,22 @@ svg.map .flbl.ok{fill:#1f6b35 !important}svg.map .flbl.no{fill:#a52d22 !importan
                     console.log('Attempting to sync data with Supabase...');
                     this.syncStatus = 'syncing';
                     
-                    // Sync user data
-                    if (user.isLocal) {
-                        // Convert local user to authenticated user
-                        const { data, error } = await supabase
-                            .from('users')
-                            .upsert({
-                                id: user.id,
-                                email: user.email,
-                                name: user.name,
-                                picture: user.picture,
-                                created_at: new Date()
-                            });
-                        
-                        if (!error) {
-                            // Update local user to authenticated status
-                            this.localUserData = { ...user, isLocal: false };
-                            this.saveToLocalStorage();
-                        }
+                    // Sync user data - preserve existing user information when possible
+                    const { data, error } = await supabase
+                        .from('users')
+                        .upsert({
+                            id: user.id,
+                            email: user.email,
+                            name: user.name, // Preserve the local name
+                            picture: user.picture,
+                            created_at: new Date()
+                        });
+                    
+                    if (!error) {
+                        console.log('User data synced successfully with Supabase');
+                        // Update local user to authenticated status
+                        this.localUserData = { ...user, isLocal: false };
+                        this.saveToLocalStorage();
                     }
                     
                     // Sync application data
@@ -486,7 +484,7 @@ svg.map .flbl.ok{fill:#1f6b35 !important}svg.map .flbl.no{fill:#a52d22 !importan
                             });
                         
                         if (!error) {
-                            console.log('Data synced successfully with Supabase');
+                            console.log('Application data synced successfully with Supabase');
                         }
                     }
                     
@@ -567,10 +565,11 @@ svg.map .flbl.ok{fill:#1f6b35 !important}svg.map .flbl.no{fill:#a52d22 !importan
                 console.log('User signed in:', session.user);
                 
                 // Update local user data to authenticated version
+                // Preserve the existing name and other local information
                 const authenticatedUser = {
                     id: session.user.id,
                     email: session.user.email,
-                    name: session.user.user_metadata.full_name || session.user.email.split('@')[0],
+                    name: dataManager.getUserData()?.name || session.user.user_metadata.full_name || session.user.email.split('@')[0],
                     picture: session.user.user_metadata.avatar_url,
                     isLocal: false,
                     timestamp: new Date().toISOString()
