@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Supabase Google Auth Demo</title>
+</head>
+<body>
+    <h1>Supabase Google OAuth Demo</h1>
+    
+    <div id="auth-section">
+        <button id="login-btn">Sign in with Google</button>
+        <button id="logout-btn" style="display: none;">Logout</button>
+        <div id="user-info" style="display: none;">
+            <p>Welcome, <span id="user-email"></span>!</p>
+            <img id="user-picture" src="" alt="User Picture" style="max-width: 100px; display: none;">
+        </div>
+    </div>
+
+    <script type="module">
+        // Import Supabase client
+        import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.39.0/+esm'
+        
+        // Initialize Supabase - we'll need to set these in environment variables
+        const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'YOUR_SUPABASE_URL';
+        const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'YOUR_SUPABASE_ANON_KEY';
+        
+        const supabase = createClient(supabaseUrl, supabaseAnonKey);
+        
+        // DOM elements
+        const loginBtn = document.getElementById('login-btn');
+        const logoutBtn = document.getElementById('logout-btn');
+        const userInfo = document.getElementById('user-info');
+        const userEmail = document.getElementById('user-email');
+        const userPicture = document.getElementById('user-picture');
+        
+        // Handle authentication state changes
+        supabase.auth.onAuthStateChange((event, session) => {
+            if (event === 'SIGNED_IN') {
+                // User is signed in
+                console.log('User signed in:', session.user);
+                displayUserInfo(session.user);
+            } else if (event === 'SIGNED_OUT') {
+                // User is signed out
+                console.log('User signed out');
+                hideUserInfo();
+            }
+        });
+        
+        // Sign in with Google
+        async function signInWithGoogle() {
+            const { error } = await supabase.auth.signInWithOAuth({
+                provider: 'google',
+                options: {
+                    redirectTo: window.location.origin
+                }
+            });
+            
+            if (error) {
+                console.error('Error signing in:', error);
+            }
+        }
+        
+        // Sign out
+        async function signOut() {
+            const { error } = await supabase.auth.signOut();
+            
+            if (error) {
+                console.error('Error signing out:', error);
+            }
+        }
+        
+        // Display user information
+        function displayUserInfo(user) {
+            userEmail.textContent = user.email;
+            if (user.user_metadata.avatar_url) {
+                userPicture.src = user.user_metadata.avatar_url;
+                userPicture.style.display = 'block';
+            }
+            userInfo.style.display = 'block';
+            loginBtn.style.display = 'none';
+            logoutBtn.style.display = 'inline-block';
+        }
+        
+        // Hide user information
+        function hideUserInfo() {
+            userInfo.style.display = 'none';
+            loginBtn.style.display = 'inline-block';
+            logoutBtn.style.display = 'none';
+        }
+        
+        // Event listeners
+        loginBtn.addEventListener('click', signInWithGoogle);
+        logoutBtn.addEventListener('click', signOut);
+        
+        // Check current auth state on page load
+        window.addEventListener('load', async () => {
+            const { data: { session } } = await supabase.auth.getSession();
+            if (session) {
+                displayUserInfo(session.user);
+            }
+        });
+    </script>
+</body>
+</html>
