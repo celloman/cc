@@ -295,60 +295,218 @@ svg.map .flbl.ok{fill:#1f6b35 !important}svg.map .flbl.no{fill:#a52d22 !importan
         // Check if we're in a local development environment (localhost)
         const isLocalhost = window.location.hostname === 'localhost';
         
-        // Function to save user data to localStorage for local use
-        function saveUserDataToLocal(user) {
-            if (isLocalhost) {
-                const userData = {
-                    id: user?.id || Date.now().toString(),
-                    email: user?.email || 'local_user',
-                    name: user?.user_metadata?.full_name || user?.email?.split('@')[0] || 'Local User',
-                    picture: user?.user_metadata?.avatar_url,
+        // Local-first data management with proper user isolation using existing key structure
+        class DataManager {
+            constructor() {
+                this.localUserData = null;
+                this.localAppData = null;
+                this.syncStatus = 'offline'; // 'online', 'offline', 'syncing'
+                this.userId = null; // Current user identifier
+                this.init();
+            }
+            
+            async init() {
+                await this.loadLocalData();
+                this.setupNetworkListeners();
+            }
+            
+            // Generate a unique identifier for the current user session
+            generateUserId() {
+                // For local development, we use hostname-based identification to maintain isolation
+                if (isLocalhost) {
+                    return `local_${window.location.hostname}`;
+                }
+                // For production, we'll use a more generic identifier but still isolated
+                return `user_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+            }
+            
+            // Load data from localStorage using existing key structure: cca-geo-v1-${USER_ID}
+            async loadLocalData() {
+                try {
+                    // Try to find existing user data with the expected key format
+                    let userData = null;
+                    let appData = null;
+                    
+                    // First, check if we have a current user in localStorage
+                    const currentUserKey = localStorage.getItem('current_user');
+                    if (currentUserKey) {
+                        const userKey = `cca-geo-v1-${currentUserKey}`;
+                        userData = localStorage.getItem(userKey);
+                        if (userData) {
+                            this.localUserData = JSON.parse(userData);
+                            this.userId = this.localUserData?.id || currentUserKey;
+                        }
+                    }
+                    
+                    // If no current user, generate a new one
+                    if (!this.localUserData) {
+                        this.userId = this.generateUserId();
+                        this.createLocalUser();
+                    } else {
+                        // Make sure we have the right key for local storage
+                        const userKey = `cca-geo-v1-${this.userId}`;
+                        const existingData = localStorage.getItem(userKey);
+                        if (existingData) {
+                            this.localUserData = JSON.parse(existingData);
+                        }
+                    }
+                    
+                    // Load application data - using the same pattern
+                    const appDataKey = `cca-geo-app-data-${this.userId}`;
+                    const appDataString = localStorage.getItem(appDataKey);
+                    if (appDataString) {
+                        this.localAppData = JSON.parse(appDataString);
+                    } else {
+                        this.localAppData = {};
+                    }
+                    
+                } catch (error) {
+                    console.error('Error loading local data:', error);
+                    this.localUserData = null;
+                    this.localAppData = {};
+                    this.userId = this.generateUserId();
+                    this.createLocalUser();
+                }
+            }
+            
+            // Create a local user with proper identification using existing key pattern
+            createLocalUser() {
+                const newUser = {
+                    id: this.userId,
+                    email: isLocalhost ? 'local_user@geography-challenge.com' : `user_${this.userId}@geography-challenge.com`,
+                    name: isLocalhost ? 'Local User' : `User ${this.userId.substring(0, 6)}`,
+                    picture: '',
                     isLocal: true,
                     timestamp: new Date().toISOString()
                 };
-                localStorage.setItem('geography_challenge_user', JSON.stringify(userData));
-            }
-        }
-        
-        // Function to get user data from localStorage
-        function getUserDataFromLocal() {
-            if (isLocalhost) {
-                const userData = localStorage.getItem('geography_challenge_user');
-                return userData ? JSON.parse(userData) : null;
-            }
-            return null;
-        }
-        
-        // Function to save application data to localStorage
-        function saveAppDataToLocal(data) {
-            if (isLocalhost) {
-                localStorage.setItem('geography_challenge_data', JSON.stringify(data));
-            }
-        }
-        
-        // Function to get application data from localStorage
-        function getAppDataFromLocal() {
-            if (isLocalhost) {
-                const appData = localStorage.getItem('geography_challenge_data');
-                return appData ? JSON.parse(appData) : null;
-            }
-            return null;
-        }
-        
-        // Function to export user's data as a backup file
-        function exportUserData() {
-            if (isLocalhost) {
-                const localUser = getUserDataFromLocal();
-                const appData = getAppDataFromLocal();
+                this.localUserData = newUser;
                 
-                if (!localUser && !appData) {
+                // Save using the existing key structure
+                const userKey = `cca-geo-v1-${this.userId}`;
+                localStorage.setItem(userKey, JSON.stringify(newUser));
+                
+                // Also save to current_user for reference
+                localStorage.setItem('current_user', this.userId);
+            }
+            
+            // Save data to localStorage using existing key structure
+            saveToLocalStorage() {
+                if (this.localUserData) {
+                    const userKey = `cca-geo-v1-${this.userId}`;
+                    localStorage.setItem(userKey, JSON.stringify(this.localUserData));
+                }
+                if (this.localAppData) {
+                    const appDataKey = `cca-geo-app-data-${this.userId}`;
+                    localStorage.setItem(appDataKey, JSON.stringify(this.localAppData));
+                }
+            }
+            
+            // Save user data
+            saveUserData(userData) {
+                this.localUserData = userData;
+                this.saveToLocalStorage();
+            }
+            
+            // Save application data
+            saveAppData(appData) {
+                this.localAppData = appData;
+                this.saveToLocalStorage();
+            }
+            
+            // Get current user data
+            getUserData() {
+                return this.localUserData;
+            }
+            
+            // Get current application data
+            getAppData() {
+                return this.localAppData;
+            }
+            
+            // Check if user is authenticated (has a real Supabase ID)
+            isUserAuthenticated() {
+                return this.localUserData && this.localUserData.id && !this.localUserData.isLocal;
+            }
+            
+            // Setup network status listeners
+            setupNetworkListeners() {
+                window.addEventListener('online', () => {
+                    console.log('Network status: online');
+                    this.syncStatus = 'online';
+                    this.attemptSync();
+                });
+                
+                window.addEventListener('offline', () => {
+                    console.log('Network status: offline');
+                    this.syncStatus = 'offline';
+                });
+            }
+            
+            // Attempt to sync data with Supabase
+            async attemptSync() {
+                if (this.syncStatus !== 'online') return;
+                
+                try {
+                    const user = this.localUserData;
+                    if (!user || !user.id) return;
+                    
+                    console.log('Attempting to sync data with Supabase...');
+                    this.syncStatus = 'syncing';
+                    
+                    // Sync user data
+                    if (user.isLocal) {
+                        // Convert local user to authenticated user
+                        const { data, error } = await supabase
+                            .from('users')
+                            .upsert({
+                                id: user.id,
+                                email: user.email,
+                                name: user.name,
+                                picture: user.picture,
+                                created_at: new Date()
+                            });
+                        
+                        if (!error) {
+                            // Update local user to authenticated status
+                            this.localUserData = { ...user, isLocal: false };
+                            this.saveToLocalStorage();
+                        }
+                    }
+                    
+                    // Sync application data
+                    if (this.localAppData && Object.keys(this.localAppData).length > 0) {
+                        const { data, error } = await supabase
+                            .from('user_data')
+                            .upsert({
+                                user_id: user.id,
+                                data: this.localAppData,
+                                title: 'Geography Challenge Progress',
+                                created_at: new Date(),
+                                updated_at: new Date()
+                            });
+                        
+                        if (!error) {
+                            console.log('Data synced successfully with Supabase');
+                        }
+                    }
+                    
+                    this.syncStatus = 'online';
+                } catch (error) {
+                    console.error('Error syncing data:', error);
+                    this.syncStatus = 'offline'; // Retry on next online event
+                }
+            }
+            
+            // Export user's data as a backup file
+            exportUserData() {
+                if (!this.localUserData && !this.localAppData) {
                     alert('No data to export');
                     return;
                 }
                 
                 const exportData = {
-                    user: localUser,
-                    appData: appData,
+                    user: this.localUserData,
+                    appData: this.localAppData,
                     exportedAt: new Date().toISOString()
                 };
                 
@@ -362,36 +520,29 @@ svg.map .flbl.ok{fill:#1f6b35 !important}svg.map .flbl.no{fill:#a52d22 !importan
                 document.body.removeChild(a);
                 URL.revokeObjectURL(url);
             }
-        }
-        
-        // Function to import user's data from a backup file
-        function importUserData(event) {
-            if (isLocalhost) {
-                const file = event.target.files[0];
-                if (!file) return;
-                
+            
+            // Import user's data from a backup file
+            importUserData(file) {
                 const reader = new FileReader();
-                reader.onload = function(e) {
+                reader.onload = (e) => {
                     try {
                         const importData = JSON.parse(e.target.result);
                         
                         // Restore user data
                         if (importData.user) {
-                            localStorage.setItem('geography_challenge_user', JSON.stringify(importData.user));
+                            this.localUserData = importData.user;
+                            const userKey = `cca-geo-v1-${this.userId}`;
+                            localStorage.setItem(userKey, JSON.stringify(importData.user));
                         }
                         
                         // Restore application data
                         if (importData.appData) {
-                            localStorage.setItem('geography_challenge_data', JSON.stringify(importData.appData));
+                            this.localAppData = importData.appData;
+                            const appDataKey = `cca-geo-app-data-${this.userId}`;
+                            localStorage.setItem(appDataKey, JSON.stringify(importData.appData));
                         }
                         
                         alert('Data imported successfully!');
-                        
-                        // Refresh UI to show imported data
-                        const localUser = getUserDataFromLocal();
-                        if (localUser) {
-                            displayLocalUserInfo(localUser);
-                        }
                     } catch (error) {
                         console.error('Error importing data:', error);
                         alert('Error importing data. Please check the file format.');
@@ -399,69 +550,45 @@ svg.map .flbl.ok{fill:#1f6b35 !important}svg.map .flbl.no{fill:#a52d22 !importan
                 };
                 reader.readAsText(file);
             }
-        }
-        
-        // Function to sync local data with Supabase when user signs in
-        async function syncLocalDataWithSupabase(user) {
-            if (isLocalhost) {
-                const localUser = getUserDataFromLocal();
-                const appData = getAppDataFromLocal();
-                
-                if (localUser && appData) {
-                    // Store user data in Supabase
-                    const { data, error } = await supabase
-                        .from('users')
-                        .upsert({
-                            id: user.id,
-                            email: user.email,
-                            name: user.user_metadata.full_name || user.email.split('@')[0],
-                            picture: user.user_metadata.avatar_url,
-                            created_at: new Date()
-                        });
-                    
-                    if (error) {
-                        console.error('Error storing user data:', error);
-                    } else {
-                        console.log('User data synced to Supabase');
-                    }
-                    
-                    // Store application data in Supabase
-                    const { data: appDataResult, error: appError } = await supabase
-                        .from('user_data')
-                        .upsert({
-                            user_id: user.id,
-                            data: appData,
-                            title: 'Geography Challenge Progress',
-                            created_at: new Date(),
-                            updated_at: new Date()
-                        });
-                    
-                    if (appError) {
-                        console.error('Error storing app data:', appError);
-                    } else {
-                        console.log('Application data synced to Supabase');
-                    }
-                }
+            
+            // Get user identifier
+            getUserId() {
+                return this.userId;
             }
         }
+        
+        // Initialize data manager
+        const dataManager = new DataManager();
         
         // Handle authentication state changes
         supabase.auth.onAuthStateChange((event, session) => {
             if (event === 'SIGNED_IN') {
                 // User is signed in with Supabase
                 console.log('User signed in:', session.user);
-                saveUserDataToLocal(session.user);
+                
+                // Update local user data to authenticated version
+                const authenticatedUser = {
+                    id: session.user.id,
+                    email: session.user.email,
+                    name: session.user.user_metadata.full_name || session.user.email.split('@')[0],
+                    picture: session.user.user_metadata.avatar_url,
+                    isLocal: false,
+                    timestamp: new Date().toISOString()
+                };
+                
+                dataManager.saveUserData(authenticatedUser);
                 displayUserInfo(session.user);
                 
-                // Sync local data with Supabase when user signs in
-                syncLocalDataWithSupabase(session.user);
+                // Attempt to sync local data with Supabase
+                dataManager.attemptSync();
             } else if (event === 'SIGNED_OUT') {
-                // User is signed out
+                // User is signed out - switch back to local mode
                 console.log('User signed out');
                 hideUserInfo();
+                
                 // For local users, keep the user data but mark as logged out
                 if (isLocalhost) {
-                    const localUser = getUserDataFromLocal();
+                    const localUser = dataManager.getUserData();
                     if (localUser) {
                         displayLocalUserInfo(localUser);
                     }
@@ -527,9 +654,13 @@ svg.map .flbl.ok{fill:#1f6b35 !important}svg.map .flbl.no{fill:#a52d22 !importan
         loginBtn.addEventListener('click', signInWithGoogle);
         logoutBtn.addEventListener('click', signOut);
         
-        // Add export/import functionality to UI (you can add this to your existing UI)
-        window.exportUserData = exportUserData;
-        window.importUserData = importUserData;
+        // Expose functions to global scope for HTML buttons
+        window.exportUserData = () => dataManager.exportUserData();
+        window.importUserData = (event) => {
+            if (event.target.files.length > 0) {
+                dataManager.importUserData(event.target.files[0]);
+            }
+        };
         
         // Check current auth state on page load
         window.addEventListener('load', async () => {
@@ -538,7 +669,7 @@ svg.map .flbl.ok{fill:#1f6b35 !important}svg.map .flbl.no{fill:#a52d22 !importan
                 displayUserInfo(session.user);
             } else if (isLocalhost) {
                 // For localhost, check for local user data
-                const localUser = getUserDataFromLocal();
+                const localUser = dataManager.getUserData();
                 if (localUser) {
                     displayLocalUserInfo(localUser);
                 }
